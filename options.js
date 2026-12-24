@@ -159,11 +159,14 @@ function resetSettings() {
 }
 
 // Show status message
+let statusTimeout = null;
 function showStatus(message, type) {
   status.textContent = message;
   status.className = `status ${type} show`;
 
-  setTimeout(() => {
+  // An earlier message must not hide this one early
+  clearTimeout(statusTimeout);
+  statusTimeout = setTimeout(() => {
     status.classList.remove('show');
   }, 3000);
 }
@@ -217,9 +220,10 @@ enableAccelerationCheckbox.addEventListener('change', toggleAccelerationSettings
 handleKeyInput(scrollDownKeyInput);
 handleKeyInput(scrollUpKeyInput);
 
-// Allow Enter to save
+// Allow Enter to save. Buttons already act on Enter: without this, Enter on Reset saved first.
+const enterHandledElsewhere = [scrollDownKeyInput, scrollUpKeyInput, saveBtn, resetBtn];
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && document.activeElement !== scrollDownKeyInput && document.activeElement !== scrollUpKeyInput) {
+  if (e.key === 'Enter' && !enterHandledElsewhere.includes(document.activeElement)) {
     saveSettings();
   }
 });

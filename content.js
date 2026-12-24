@@ -74,19 +74,77 @@ function getActiveElement(root = document) {
   return activeElement;
 }
 
+function isScrollContainer(el) {
+  const overflowY = window.getComputedStyle(el).overflowY;
+  return (
+    (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+    el.scrollHeight > el.clientHeight + 1
+  );
+}
+
+// direction: 1 = down, -1 = up. scrollTop can be fractional on zoomed pages.
+function canScrollInDirection(el, direction) {
+  return direction > 0
+    ? el.scrollTop + el.clientHeight < el.scrollHeight - 1
+    : el.scrollTop > 0;
+}
+
+// Whether a panel asks the browser not to pass scrolling on to what is behind it.
+function containsOverscroll(el) {
+  const value = window.getComputedStyle(el).overscrollBehaviorY;
+  return value === 'contain' || value === 'none';
+}
+
+// Many apps lock the page with overflow: hidden and scroll an inner panel instead.
+// The window takes its overflow from <html>, or from <body> when <html> leaves it visible.
+function isPageLocked() {
+  const rootOverflow = window.getComputedStyle(document.documentElement).overflowY;
+  const pageOverflow =
+    rootOverflow === 'visible' && document.body
+      ? window.getComputedStyle(document.body).overflowY
+      : rootOverflow;
+  return pageOverflow === 'hidden' || pageOverflow === 'clip';
+}
+
+// The scrollable panel in the middle of the window, looking inside open shadow roots too.
+function getCentralScrollContainer() {
+  const x = window.innerWidth / 2;
+  const y = window.innerHeight / 2;
+  let el = document.elementFromPoint(x, y);
+
+  while (el && el.shadowRoot) {
+    const inner = el.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === el) break;
+    el = inner;
+  }
+
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (isScrollContainer(el)) return el;
+    el = getParentElement(el);
+  }
+
+  // With overflow set on <html>, <body> can be a scrollable panel of its own.
+  const { body, documentElement } = document;
+  if (
+    body &&
+    body !== document.scrollingElement &&
+    window.getComputedStyle(documentElement).overflowY !== 'visible' &&
+    isScrollContainer(body)
+  ) {
+    return body;
+  }
+
+  return null;
+}
+
 // Find the appropriate element to scroll.
-// Prefer the nearest scrollable ancestor of the event target, fall back to the page.
-function getScrollTarget(startElement) {
+// Prefer the nearest scrollable ancestor of the event target that still has room in this
+// direction, then the page, then the main panel of apps where the page itself never scrolls.
+function getScrollTarget(startElement, direction) {
   let el = getElementFromNode(startElement);
 
   while (el && el !== document.body && el !== document.documentElement) {
-    const style = window.getComputedStyle(el);
-    const overflowY = style.overflowY;
-    const canScroll =
-      (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
-      el.scrollHeight > el.clientHeight + 1;
-
-    if (canScroll) {
+    if (isScrollContainer(el) && (canScrollInDirection(el, direction) || containsOverscroll(el))) {
       return el;
     }
 
@@ -94,12 +152,37 @@ function getScrollTarget(startElement) {
   }
 
   const scrollingElement = document.scrollingElement || document.documentElement || document.body;
-  if (scrollingElement && scrollingElement.scrollHeight > scrollingElement.clientHeight + 1) {
+  const pageOverflows =
+    scrollingElement && scrollingElement.scrollHeight > scrollingElement.clientHeight + 1;
+  if (pageOverflows && !isPageLocked()) {
     return scrollingElement;
   }
 
+  const panel = getCentralScrollContainer();
+  if (panel) {
+    return panel;
+  }
+
   // Fall back to window – some environments expose scroll only there.
-  return window;
+  return pageOverflows ? scrollingElement : window;
+}
+
+// Jump straight to a position. 'instant' overrides scroll-behavior: smooth in the page's CSS,
+// which would otherwise start a new browser animation on every frame of ours.
+function setScrollPosition(target, top) {
+  target.scrollTo({ top, behavior: 'instant' });
+}
+
+function getScrollPosition(target) {
+  if (target !== window) return target.scrollTop;
+
+  return (
+    window.scrollY ||
+    window.pageYOffset ||
+    document.documentElement.scrollTop ||
+    document.body.scrollTop ||
+    0
+  );
 }
 
 // Smoothly scroll a target by the given distance over the given duration.
@@ -111,14 +194,7 @@ function smoothScrollBy(target, distance, duration) {
     currentAnimation = null;
   }
 
-  const isWindow = target === window;
-  const start = isWindow
-    ? window.scrollY ||
-      window.pageYOffset ||
-      document.documentElement.scrollTop ||
-      document.body.scrollTop ||
-      0
-    : target.scrollTop;
+  const start = getScrollPosition(target);
 
   const startTime = performance.now();
 
@@ -128,11 +204,7 @@ function smoothScrollBy(target, distance, duration) {
     const eased = easeOutQuad(progress);
     const next = start + distance * eased;
 
-    if (isWindow) {
-      window.scrollTo(0, next);
-    } else {
-      target.scrollTop = next;
-    }
+    setScrollPosition(target, next);
 
     if (progress < 1) {
       currentAnimation = requestAnimationFrame(step);
@@ -236,15 +308,13 @@ document.addEventListener(
     const direction = isScrollDown ? 1 : -1;
     const finalDistance = scrollDistance * direction;
 
-    const target = getScrollTarget(eventOrigin);
+    const target = getScrollTarget(eventOrigin, direction);
 
     // Use custom smooth scroll or instant scroll based on settings
     if (settings.smoothScroll) {
       smoothScrollBy(target, finalDistance, settings.scrollDuration);
-    } else if (target === window) {
-      window.scrollBy(0, finalDistance);
     } else {
-      target.scrollTop += finalDistance;
+      setScrollPosition(target, getScrollPosition(target) + finalDistance);
     }
   },
   true

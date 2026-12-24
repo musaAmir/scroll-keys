@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Chrome Extension (Manifest V3) that maps customizable keys to page scrolling. Pure vanilla JS — no package.json, no build step, no test suite, no framework.
+Chrome Extension (Manifest V3) that maps customizable keys to page scrolling. Pure vanilla JS — no package.json, no build step, no framework.
 
 ## Development workflow
 
@@ -13,7 +13,8 @@ Chrome Extension (Manifest V3) that maps customizable keys to page scrolling. Pu
 - **Debugging**:
   - `content.js` logs go to the **page's** DevTools console (not the extension's).
   - `background.js` logs go to the service worker inspector, reachable from `chrome://extensions` → "Service worker" link on this extension.
-- **Packaging**: the `dist/` zips are produced manually and git-ignored. There is no packaging script.
+- **Tests**: `node tests/extension.test.js` (plain Node, fake DOM, no dependencies).
+- **Packaging**: `./scripts/package.sh` checks the code, runs the tests and writes the upload zip to `dist/` (git-ignored).
 
 ## Architecture
 
@@ -28,9 +29,9 @@ Settings flow: `options.js` writes to `chrome.storage.sync` → `content.js` pic
 ### Content-script hot paths (non-obvious)
 
 - **Capture-phase keydown listener** (`addEventListener(..., true)`). This is deliberate — some sites attach their own bubbling-phase handlers that would otherwise swallow `j`/`k`. Preserve the capture phase when touching the listener.
-- **Input-field detection** (`isInputField`) walks ancestors and checks: `<textarea>`, `<select>`, `<input>` with a text-like `type` (see `TEXT_INPUT_TYPES`), `isContentEditable`, `role="textbox"|"searchbox"`, and `document.designMode === 'on'`. It's called on both `event.composedPath()[0]` and `getActiveElement()` because some sites wrap inputs in containers that receive the event before the real input. Shadow DOM is traversed via `getRootNode()`/`ShadowRoot.host` and `shadowRoot.activeElement` chaining.
-- **Scroll target resolution** (`getScrollTarget`) walks up from the event origin looking for the nearest ancestor whose computed `overflow-y` is `auto`/`scroll`/`overlay` **and** whose `scrollHeight > clientHeight + 1`. Falls back to `document.scrollingElement`, then `window`. This is why the extension works inside modal dialogs and embedded scrollable panes, not just the page root — don't "simplify" it to `window.scrollBy`.
-- **Smooth scroll** (`smoothScrollBy`) is a hand-rolled `requestAnimationFrame` loop with `easeOutQuad`. It writes to `window.scrollTo` for the window target and `target.scrollTop` for element targets — these branches are not interchangeable. `currentAnimation` is cancelled on each new keypress so rapid taps don't queue.
+- **Interactive-element detection** (`isInteractiveElement`) walks ancestors and checks for `<textarea>`, `<select>`, `<button>`, `<summary>`, any visible `<input>`, `isContentEditable`, the roles in `INTERACTIVE_ROLES`, and `document.designMode === 'on'`. It's called on both `event.composedPath()[0]` and `getActiveElement()` because some sites wrap inputs in containers that receive the event before the real input. Shadow DOM is traversed via `getRootNode()`/`ShadowRoot.host` and `shadowRoot.activeElement` chaining.
+- **Scroll target resolution** (`getScrollTarget`) tries, in order: the nearest scrollable ancestor of the event origin that still has room in this direction (or that sets `overscroll-behavior: contain`/`none`), the page itself, and then the scrollable panel in the middle of the window. The last step is what makes apps work whose page never scrolls or is locked with `overflow: hidden`. Don't "simplify" it to `window.scrollBy`.
+- **Smooth scroll** (`smoothScrollBy`) is a hand-rolled `requestAnimationFrame` loop with `easeOutQuad`. Every position is set through `setScrollPosition`, with `behavior: 'instant'`: a plain `scrollTop = x` follows the page's `scroll-behavior: smooth` and starts a new browser animation on every frame. `currentAnimation` is cancelled on each new keypress so rapid taps don't queue.
 - **Modifier handling**: the acceleration modifier (default `shift`) multiplies the scroll amount; **any other modifier** (ctrl/alt/meta when not configured as the accelerator) aborts the handler so browser shortcuts (Ctrl-F, Cmd-R, etc.) keep working. `normalizeKey` collapses arrow-key names and space variants so stored settings and `event.key` compare reliably.
 
 ## Conventions

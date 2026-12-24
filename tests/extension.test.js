@@ -54,6 +54,11 @@ const invalid = sanitizeSettings({
 assert.deepEqual(JSON.parse(JSON.stringify(invalid)), JSON.parse(JSON.stringify(DEFAULT_SETTINGS)));
 
 let keydownHandler;
+function scrollTo({ top, behavior }) {
+  // Anything but 'instant' lets the page's scroll-behavior: smooth fight our own animation.
+  assert.equal(behavior, 'instant');
+  this.scrollTop = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight));
+}
 const scrollingElement = {
   nodeType: 1,
   tagName: 'HTML',
@@ -61,12 +66,29 @@ const scrollingElement = {
   scrollHeight: 2000,
   clientHeight: 800,
   scrollTop: 0,
+  scrollTo,
+  overflowY: 'visible',
   getAttribute: () => null,
   getRootNode: () => null
 };
+const pageBody = {
+  nodeType: 1,
+  tagName: 'BODY',
+  parentElement: scrollingElement,
+  isContentEditable: false,
+  overflowY: 'visible',
+  scrollTop: 0,
+  scrollHeight: 800,
+  clientHeight: 800,
+  scrollTo,
+  getAttribute: () => null,
+  getRootNode: () => null
+};
+let elementInTheMiddle = null;
 const pageDocument = {
   activeElement: null,
-  body: { scrollTop: 0 },
+  body: pageBody,
+  elementFromPoint: () => elementInTheMiddle,
   documentElement: scrollingElement,
   scrollingElement,
   designMode: 'off',
@@ -80,8 +102,12 @@ const contentContext = vm.createContext({
   ShadowRoot: class ShadowRoot {},
   document: pageDocument,
   window: {
-    getComputedStyle: () => ({ overflowY: 'visible' }),
-    scrollBy: () => {},
+    innerWidth: 1200,
+    innerHeight: 800,
+    getComputedStyle: (element) => ({
+      overflowY: element.overflowY || 'visible',
+      overscrollBehaviorY: element.overscrollBehaviorY || 'auto'
+    }),
     scrollTo: () => {}
   },
   chrome: {
@@ -133,20 +159,68 @@ const buttonEvent = createKeyEvent(button);
 keydownHandler(buttonEvent);
 assert.equal(buttonEvent.prevented, false);
 
-const body = {
-  nodeType: 1,
-  tagName: 'BODY',
-  parentElement: null,
-  isContentEditable: false,
-  getAttribute: () => null,
-  getRootNode: () => null
-};
-pageDocument.activeElement = body;
-const pageEvent = createKeyEvent(body);
+pageDocument.activeElement = pageBody;
+const pageEvent = createKeyEvent(pageBody);
 keydownHandler(pageEvent);
 assert.equal(pageEvent.prevented, true);
 assert.equal(pageEvent.stopped, true);
 assert.equal(scrollingElement.scrollTop, 100);
+
+function createPanel(properties = {}) {
+  return {
+    nodeType: 1,
+    tagName: 'DIV',
+    parentElement: pageBody,
+    isContentEditable: false,
+    overflowY: 'auto',
+    scrollTop: 0,
+    scrollHeight: 500,
+    clientHeight: 300,
+    scrollTo,
+    getAttribute: () => null,
+    getRootNode: () => null,
+    ...properties
+  };
+}
+
+// A focused panel scrolls until its end, then the page takes over.
+const panel = createPanel({ scrollTop: 150 });
+keydownHandler(createKeyEvent(panel));
+assert.equal(panel.scrollTop, 200);
+assert.equal(scrollingElement.scrollTop, 100);
+keydownHandler(createKeyEvent(panel));
+assert.equal(panel.scrollTop, 200);
+assert.equal(scrollingElement.scrollTop, 200);
+
+// ...unless the panel asks to keep scrolling to itself, as many dialogs do.
+const dialog = createPanel({ scrollTop: 200, overscrollBehaviorY: 'contain' });
+keydownHandler(createKeyEvent(dialog));
+assert.equal(scrollingElement.scrollTop, 200);
+
+// Apps whose page never scrolls: use the panel in the middle of the window.
+const mainPanel = createPanel({ scrollHeight: 5000 });
+elementInTheMiddle = createPanel({ parentElement: mainPanel, overflowY: 'visible' });
+keydownHandler(createKeyEvent(pageBody));
+assert.equal(mainPanel.scrollTop, 0, 'a page that scrolls normally keeps priority');
+assert.equal(scrollingElement.scrollTop, 300);
+
+pageBody.overflowY = 'hidden';
+keydownHandler(createKeyEvent(pageBody));
+assert.equal(mainPanel.scrollTop, 100);
+assert.equal(scrollingElement.scrollTop, 300, 'the locked page behind must not move');
+
+pageBody.overflowY = 'visible';
+scrollingElement.scrollHeight = 800;
+keydownHandler(createKeyEvent(pageBody));
+assert.equal(mainPanel.scrollTop, 200);
+
+// <html> with overflow: hidden and a scrolling <body>
+scrollingElement.overflowY = 'hidden';
+pageBody.overflowY = 'auto';
+pageBody.scrollHeight = 3000;
+elementInTheMiddle = pageBody;
+keydownHandler(createKeyEvent(pageBody));
+assert.equal(pageBody.scrollTop, 100);
 
 class MockElement {
   constructor() {
@@ -196,6 +270,7 @@ const optionsDocumentListeners = {};
 const optionsContext = vm.createContext({
   Set,
   setTimeout: (callback) => callback(),
+  clearTimeout: () => {},
   document: {
     activeElement: null,
     getElementById: (id) => elements[id],
@@ -243,5 +318,14 @@ elements.scrollDownKey.value = 'Enter';
 elements.saveBtn.listeners.click();
 assert.equal(savedSettings, saveBeforeInvalidKey);
 assert.match(elements.status.textContent, /single character/i);
+
+// Enter on Reset must not save the form first.
+elements.scrollDownKey.value = 's';
+optionsContext.document.activeElement = elements.resetBtn;
+optionsDocumentListeners.keydown({ key: 'Enter' });
+assert.equal(savedSettings, saveBeforeInvalidKey);
+optionsContext.document.activeElement = elements.scrollAmount;
+optionsDocumentListeners.keydown({ key: 'Enter' });
+assert.equal(savedSettings.scrollDownKey, 's');
 
 console.log('All extension tests passed.');
