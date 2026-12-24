@@ -13,7 +13,7 @@ Chrome Extension (Manifest V3) that maps customizable keys to page scrolling. Pu
 - **Debugging**:
   - `content.js` logs go to the **page's** DevTools console (not the extension's).
   - `background.js` logs go to the service worker inspector, reachable from `chrome://extensions` → "Service worker" link on this extension.
-- **Tests**: `node tests/extension.test.js` (plain Node, fake DOM, no dependencies).
+- **Tests**: `node tests/extension.test.js` (plain Node, fake DOM, no dependencies). GitHub also runs `tests/browser/` on every pull request, in a real Chromium with Playwright and xdotool (see `.github/workflows/test.yml`); Playwright is installed there only.
 - **Packaging**: `./scripts/package.sh` checks the code, runs the tests and writes the upload zip to `dist/` (git-ignored).
 
 ## Architecture
