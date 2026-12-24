@@ -45,6 +45,7 @@ test('J and K scroll the page, Shift goes further', async () => {
 test('a real key press on the keyboard scrolls too', async () => {
   await open('/long');
   await focusWindow(page);
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
   xdotool('key', 'j');
   await until(async () => (await pageTop()) === 100, 'the page to scroll');
 });
