@@ -10,7 +10,7 @@ A simple and elegant browser extension that lets you scroll through websites usi
 - **Smooth Scrolling**: Optional smooth scrolling animation with configurable duration
 - **Scroll Acceleration**: Hold a modifier key (Shift, Ctrl, Alt, or Meta) for faster scrolling
 - **Smart Detection**: Doesn't interfere with typing in input fields, textareas, or contentEditable elements
-- **Scrollable Container Aware**: Automatically scrolls the nearest scrollable element, not just the page
+- **Scrollable Container Aware**: Automatically scrolls the nearest scrollable element, not just the page, and finds the main panel in apps where the page itself doesn't scroll
 
 ## Default Settings
 
